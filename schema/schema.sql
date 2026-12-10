@@ -67,6 +67,11 @@ ALTER TABLE yahoo_news OWNER TO postgres;
 GRANT SELECT ON yahoo_news TO anon, authenticated, service_role;
 GRANT INSERT, UPDATE ON yahoo_news TO service_role;
 
+ALTER TABLE yahoo_news
+  ADD COLUMN published_at TIMESTAMPTZ
+  AS (to_timestamp((publication->>'providerPublishTime')::FLOAT8)) STORED;
+CREATE INDEX IF NOT EXISTS yahoo_news_published_at_idx ON yahoo_news (published_at DESC);
+
 INSERT INTO storage.buckets (id, name, public) VALUES ('yahoo-news', 'yahoo-news', false) ON CONFLICT (id) DO NOTHING;
 
 DROP FUNCTION IF EXISTS yahoo_news_latest_mvcc_timestamp;

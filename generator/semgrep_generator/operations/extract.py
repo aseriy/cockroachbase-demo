@@ -17,6 +17,7 @@ CONNECTION_CHECK_SECONDS = 30
 CONNECTION_FAILED_CHECKS = 3
 RESTART_SECONDS = 5
 BACKFILL_ROWS = 1000
+BACKFILL_SECONDS = 60 * 5
 PROCESS_ATTEMPTS = 3
 
 
@@ -171,9 +172,16 @@ async def _backfill(client: AsyncClient, lock: asyncio.Lock) -> None:
                 await asyncio.sleep(attempt + 1)
 
 
+async def _backfill_loop(client: AsyncClient, lock: asyncio.Lock) -> None:
+    while True:
+        await _backfill(client, lock)
+        await asyncio.sleep(BACKFILL_SECONDS)
+
+
 async def _serve(client: AsyncClient) -> None:
     lock = asyncio.Lock()
     failed = asyncio.Event()
+    backfill_task = None
 
     def on_insert(payload: dict) -> None:
         record = payload["data"]["record"]
@@ -181,9 +189,10 @@ async def _serve(client: AsyncClient) -> None:
         asyncio.create_task(_process(client, lock, record))
 
     def on_status(status: RealtimeSubscribeStates, error) -> None:
+        nonlocal backfill_task
         if status == RealtimeSubscribeStates.SUBSCRIBED:
             logger.info(f"{CHANNEL}: subscribed")
-            asyncio.create_task(_backfill(client, lock))
+            backfill_task = asyncio.create_task(_backfill_loop(client, lock))
         else:
             logger.error(f"{CHANNEL}: {status} {error}")
             failed.set()
@@ -192,13 +201,17 @@ async def _serve(client: AsyncClient) -> None:
     channel.on_postgres_changes("INSERT", schema="public", table="yahoo_news", callback=on_insert)
     await channel.subscribe(on_status)
 
-    missed = 0
-    while not failed.is_set():
-        await asyncio.sleep(CONNECTION_CHECK_SECONDS)
-        missed = 0 if client.realtime.is_connected else missed + 1
-        if missed >= CONNECTION_FAILED_CHECKS:
-            logger.error(f"{CHANNEL}: connection lost")
-            return
+    try:
+        missed = 0
+        while not failed.is_set():
+            await asyncio.sleep(CONNECTION_CHECK_SECONDS)
+            missed = 0 if client.realtime.is_connected else missed + 1
+            if missed >= CONNECTION_FAILED_CHECKS:
+                logger.error(f"{CHANNEL}: connection lost")
+                return
+    finally:
+        if backfill_task:
+            backfill_task.cancel()
 
 
 async def _main() -> None:

@@ -46,12 +46,13 @@ export default function Feed({
             body: { op: 'search', text: query, [bound === 'topk' ? 'max_docs' : 'max_distance']: boundValue },
           })
         : await supabase
-            .from('yahoo_news')
-            .select('id,publication,ticker_news!inner(symbol)')
-            .in('ticker_news.symbol', symbols)
+            .from('ticker_news')
+            .select('symbol,yahoo_news(id,publication,published_at)')
+            .in('symbol', symbols)
+            .order('yahoo_news(published_at)', { ascending: false })
             .limit(STORIES)
       if (error || stale) return
-      const rows = data as Story[]
+      const rows = query ? (data as Story[]) : (data as { yahoo_news: Story }[]).map((r) => r.yahoo_news)
       setStories(rows)
       onCount(rows.length)
       onOpen(rows[0] ?? null)

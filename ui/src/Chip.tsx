@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from './client'
 
 const BUCKET = 300
-const RESTART_SECONDS = 5
-const RELOAD_SECONDS = 60
 
+export type Bar = { symbol: string; ts: string; close: number }
 type Point = { ts: number; close: number }
 type Session = { ts: string; close: number; prev_close: number | null; session_end: string | null; next_open: string | null }
 type Flash = { cls: 'flash-up' | 'flash-dn'; n: number }
@@ -38,10 +36,14 @@ export default function Chip({
   symbol,
   selected,
   onSelect,
+  bar,
+  reload,
 }: {
   symbol: string
   selected: boolean
   onSelect: (symbol: string) => void
+  bar: Bar | undefined
+  reload: number
 }) {
   const [name, setName] = useState<string | null>(null)
   const [logo, setLogo] = useState<string | null>(null)
@@ -73,88 +75,44 @@ export default function Chip({
     nextOpenRef.current = session[0]?.next_open ? Date.parse(session[0].next_open) / 1000 : null
   }
 
-  // One channel per chip: every bar written to ticker_price for this symbol, as it lands.
-  // A lost channel is torn down and re-subscribed after RESTART_SECONDS; while it is down the
-  // session is reloaded every RELOAD_SECONDS.
   useEffect(() => {
-    let channel: RealtimeChannel | null = null
-    let restartTimer: ReturnType<typeof setTimeout> | null = null
-    let reloadTimer: ReturnType<typeof setInterval> | null = null
-    let gen = 0
+    if (reload === 0) return
+    load()
+  }, [reload])
 
-    function teardown() {
-      if (channel) {
-        supabase.removeChannel(channel)
-        channel = null
+  useEffect(() => {
+    if (!bar) return
+    const t = Date.parse(bar.ts) / 1000
+    if (nextOpenRef.current !== null && t >= nextOpenRef.current) {
+      if (!reloadingRef.current) {
+        reloadingRef.current = true
+        load().finally(() => {
+          reloadingRef.current = false
+        })
       }
+      return
     }
-
-    function subscribe() {
-      const mine = ++gen
-      channel = supabase
-        .channel(`ticker_price:${symbol}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'ticker_price' }, (payload) => {
-          const bar = payload.new as { symbol: string; ts: string; close: number }
-          if (bar.symbol !== symbol) return
-          const t = Date.parse(bar.ts) / 1000
-          if (nextOpenRef.current !== null && t >= nextOpenRef.current) {
-            if (!reloadingRef.current) {
-              reloadingRef.current = true
-              load().finally(() => {
-                reloadingRef.current = false
-              })
-            }
-            return
-          }
-          if (sessionEndRef.current !== null && t >= sessionEndRef.current) return
-          const bucket = Math.floor(t / BUCKET) * BUCKET
-          const last = histRef.current[histRef.current.length - 1]
-          const cls = last && bar.close < last.close ? 'flash-dn' : 'flash-up'
-          setHist((prev) => {
-            const tail = prev[prev.length - 1]
-            if (tail && tail.ts === bucket) return [...prev.slice(0, -1), { ts: bucket, close: bar.close }]
-            return [...prev, { ts: bucket, close: bar.close }]
-          })
-          setFlash((prev) => ({ cls, n: (prev?.n ?? 0) + 1 }))
-          if (logoRef.current === null) {
-            supabase
-              .from('ticker')
-              .select('logo')
-              .eq('symbol', symbol)
-              .then(({ data: rows }) => {
-                const late = rows?.[0]?.logo ?? null
-                if (late !== null) setLogo(late)
-              })
-          }
-        })
-        .subscribe((status) => {
-          if (mine !== gen) return
-          if (status === 'SUBSCRIBED') {
-            if (reloadTimer) {
-              clearInterval(reloadTimer)
-              reloadTimer = null
-            }
-            load()
-            return
-          }
-          if (!reloadTimer) {
-            load()
-            reloadTimer = setInterval(load, RELOAD_SECONDS * 1000)
-          }
-          gen++
-          teardown()
-          restartTimer = setTimeout(subscribe, RESTART_SECONDS * 1000)
+    if (sessionEndRef.current !== null && t >= sessionEndRef.current) return
+    const bucket = Math.floor(t / BUCKET) * BUCKET
+    const last = histRef.current[histRef.current.length - 1]
+    const cls = last && bar.close < last.close ? 'flash-dn' : 'flash-up'
+    setHist((prev) => {
+      const tail = prev[prev.length - 1]
+      if (tail && tail.ts === bucket) return [...prev.slice(0, -1), { ts: bucket, close: bar.close }]
+      return [...prev, { ts: bucket, close: bar.close }]
+    })
+    setFlash((prev) => ({ cls, n: (prev?.n ?? 0) + 1 }))
+    if (logoRef.current === null) {
+      supabase
+        .from('ticker')
+        .select('logo')
+        .eq('symbol', symbol)
+        .then(({ data: rows }) => {
+          const late = rows?.[0]?.logo ?? null
+          if (late !== null) setLogo(late)
         })
     }
-
-    subscribe()
-    return () => {
-      gen++
-      if (restartTimer) clearTimeout(restartTimer)
-      if (reloadTimer) clearInterval(reloadTimer)
-      teardown()
-    }
-  }, [symbol])
+  }, [bar])
 
   const px = hist.length ? hist[hist.length - 1].close : null
   const diff = px !== null && prevClose !== null ? px - prevClose : null
