@@ -28,10 +28,10 @@ generator_news &
 generator_extract &
 
 # Start the article indexer in the background
-generator_index &
+# generator_index &
 
 # Start the ticker news linker in the background
-generator_ticker_news &
+# generator_ticker_news &
 
 # Start the ticker logo fetcher in the background
 generator_ticker_logo &

@@ -1,5 +1,6 @@
 import logging
 import time
+from datetime import datetime, timezone
 
 import yfinance as yf
 from supabase import Client
@@ -27,7 +28,7 @@ def _search_news(symbol: str) -> list[dict]:
 
 def _log_news(client: Client, items: list[dict]) -> None:
     if items:
-        client.table("yahoo_news").upsert([{"id": item["uuid"], "publication": item} for item in items], on_conflict="id", ignore_duplicates=True).execute()
+        client.table("yahoo_news").upsert([{"id": item["uuid"], "publication": item, "published_at": datetime.fromtimestamp(item.get("providerPublishTime") or time.time(), timezone.utc).isoformat()} for item in items], on_conflict="id", ignore_duplicates=True).execute()
 
 
 def run_news(args: dict) -> None:

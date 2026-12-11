@@ -1,6 +1,8 @@
 import asyncio
+import inspect
 import json
 import logging
+from typing import Optional
 
 import trafilatura
 import yaml
@@ -119,8 +121,13 @@ async def _cutoff(client: AsyncClient) -> str:
     return (await client.rpc("yahoo_news_latest_mvcc_timestamp").execute()).data
 
 
-async def _rows(client: AsyncClient, cutoff: str) -> list[dict]:
-    return (await client.table("yahoo_news").select("id, publication").eq("extracted", False).lte("crdb_internal_mvcc_timestamp", cutoff).limit(BACKFILL_ROWS).execute()).data
+def _queue_cutoff() -> Optional[float]:
+    queued = [inspect.getcoroutinelocals(task.get_coro())["row"]["crdb_internal_mvcc_timestamp"] for task in asyncio.all_tasks() if task.get_name() == CHANNEL]
+    return min(queued) - 1000 if queued else None
+
+
+async def _rows(client: AsyncClient) -> list[dict]:
+    return (await client.table("yahoo_news").select("id, publication, crdb_internal_mvcc_timestamp").eq("extracted", False).limit(BACKFILL_ROWS).execute()).data
 
 
 async def _upload(client: AsyncClient, id: str, text: str) -> None:
@@ -147,18 +154,15 @@ async def _process(client: AsyncClient, lock: asyncio.Lock, row: dict) -> bool:
 
 
 async def _backfill(client: AsyncClient, lock: asyncio.Lock) -> None:
-    try:
-        cutoff = await _cutoff(client)
-    except Exception as error:
-        logger.error(f"yahoo_news: {error}")
-        return
-
     while True:
         try:
-            rows = await _rows(client, cutoff)
+            rows = await _rows(client)
         except Exception as error:
             logger.error(f"yahoo_news: {error}")
             return
+
+        cutoff = _queue_cutoff()
+        rows = [row for row in rows if cutoff is None or row["crdb_internal_mvcc_timestamp"] < cutoff]
 
         if not rows:
             return
@@ -186,7 +190,7 @@ async def _serve(client: AsyncClient) -> None:
     def on_insert(payload: dict) -> None:
         record = payload["data"]["record"]
         logger.info(f"{record.get('id')}: inserted")
-        asyncio.create_task(_process(client, lock, record))
+        asyncio.create_task(_process(client, lock, record), name=CHANNEL)
 
     def on_status(status: RealtimeSubscribeStates, error) -> None:
         nonlocal backfill_task
@@ -198,14 +202,14 @@ async def _serve(client: AsyncClient) -> None:
             failed.set()
 
     channel = client.channel(CHANNEL)
-    channel.on_postgres_changes("INSERT", schema="public", table="yahoo_news", callback=on_insert)
+    channel.on_postgres_changes("INSERT", schema="public", table="yahoo_news", callback=on_insert, select=["id", "publication", "crdb_internal_mvcc_timestamp"])
     await channel.subscribe(on_status)
 
     try:
         missed = 0
         while not failed.is_set():
             await asyncio.sleep(CONNECTION_CHECK_SECONDS)
-            missed = 0 if client.realtime.is_connected else missed + 1
+            missed = 0 if client.realtime.is_connected and not client.realtime._listen_task.done() else missed + 1
             if missed >= CONNECTION_FAILED_CHECKS:
                 logger.error(f"{CHANNEL}: connection lost")
                 return
