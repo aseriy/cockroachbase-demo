@@ -7,7 +7,7 @@ MANIFESTS := build/manifests/schema.json \
              build/manifests/semgrep-api.json \
              build/manifests/semgrep.json
 
-.PHONY: all crs image clean
+.PHONY: all crs image clean build/manifests/schema.json build/manifests/semgrep-api.json build/manifests/semgrep.json
 
 all: crs image
 
@@ -18,18 +18,22 @@ $(UI_BUNDLE): $(UI_SOURCES)
 	npm --prefix ui run build
 
 build/manifests/schema.json: schema/schema.sql manifests/schema.json Makefile
+	$(if $(PROJECT),,$(error PROJECT is required: make crs PROJECT=<project>))
 	mkdir -p $(dir $@)
-	jq --rawfile sql $< '.spec.migrations[0].sql = $$sql' manifests/schema.json > $@
+	jq --rawfile sql $< --arg project $(PROJECT) '.spec.migrations[0].sql = $$sql | .spec.databaseRef.name = $$project' manifests/schema.json > $@
 
 build/manifests/semgrep-api.json: functions/semgrep-api/index.ts manifests/semgrep-api.json Makefile
+	$(if $(PROJECT),,$(error PROJECT is required: make crs PROJECT=<project>))
 	mkdir -p $(dir $@)
-	jq --rawfile src $< '.spec.source["index.ts"] = $$src' manifests/semgrep-api.json > $@
+	jq --rawfile src $< --arg project $(PROJECT) '.spec.source["index.ts"] = $$src | .spec.projectRef = $$project' manifests/semgrep-api.json > $@
 
 build/manifests/semgrep.json: manifests/semgrep.json Makefile
+	$(if $(PROJECT),,$(error PROJECT is required: make crs PROJECT=<project>))
 	mkdir -p $(dir $@)
-	cp $< $@
+	jq --arg project $(PROJECT) '.spec.template.spec.containers[0].env |= (.[0].value = "http://\($$project)-envoy:8000" | .[1].valueFrom.secretKeyRef.name = "\($$project)-jwt" | .[2].valueFrom.secretKeyRef.name = "\($$project)-jwt" | .[3].valueFrom.secretKeyRef.name = "\($$project)-functions-env")' $< > $@
 
 IMG ?= semgrep:latest
+PROJECT ?=
 
 image: $(UI_BUNDLE)
 	cp $(UI_BUNDLE) generator/index.html

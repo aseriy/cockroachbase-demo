@@ -2,11 +2,11 @@
   "apiVersion": "core.supabase.io/v1alpha1",
   "kind": "Function",
   "metadata": {
-    "name": "supabase-semgrep-api-function",
+    "name": "semgrep-api-function",
     "namespace": "default"
   },
   "spec": {
-    "projectRef": "supabase",
+    "projectRef": null,
     "functionName": "semgrep-api",
     "verifyJwt": false,
     "source": {

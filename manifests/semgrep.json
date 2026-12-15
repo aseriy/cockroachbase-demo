@@ -32,13 +32,13 @@
             "env": [
               {
                 "name": "SEMGREP_URL",
-                "value": "http://supabase-envoy:8000"
+                "value": null
               },
               {
                 "name": "SUPABASE_SERVICE_ROLE_KEY",
                 "valueFrom": {
                   "secretKeyRef": {
-                    "name": "supabase-jwt",
+                    "name": null,
                     "key": "service-key"
                   }
                 }
@@ -47,7 +47,7 @@
                 "name": "SUPABASE_ANON_KEY",
                 "valueFrom": {
                   "secretKeyRef": {
-                    "name": "supabase-jwt",
+                    "name": null,
                     "key": "anon-key"
                   }
                 }
@@ -56,7 +56,7 @@
                 "name": "OPENAI_API_KEY",
                 "valueFrom": {
                   "secretKeyRef": {
-                    "name": "supabase-functions-env",
+                    "name": null,
                     "key": "OPENAI_API_KEY"
                   }
                 }
